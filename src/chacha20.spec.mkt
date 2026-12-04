@@ -1,0 +1,16 @@
+/// RFC 8439 ChaCha20 block with its 32-bit block counter and IETF 96-bit nonce.
+pub fn block(key: &[u8; 32], nonce: &[u8; 12], counter: u32) -> [u8; 64];
+
+/// XOR the initialized input prefix with the IETF ChaCha20 stream. Reject
+/// insufficient capacity and counter exhaustion before writing any output.
+pub fn xor_prefix(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    counter: u32,
+    input: &[u8],
+    used: usize,
+    out: &mut [u8],
+) -> bool;
+
+/// HChaCha20 subkey derived from the key and the first 16 extended-nonce bytes.
+pub fn hchacha(key: &[u8; 32], input: &[u8; 16]) -> [u8; 32];
