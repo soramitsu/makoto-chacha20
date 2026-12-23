@@ -1,34 +1,23 @@
-fn word(data: &[u8], start: usize) -> u32 {
+fn word(data: &[u8], start: usize) -> u32
+    requires start + 4 <= data.len()
+    ensures result == little(data, start as int)
+{
     (data[start] as u32)
         | ((data[start + 1] as u32) << 8)
         | ((data[start + 2] as u32) << 16)
         | ((data[start + 3] as u32) << 24)
 }
 
-fn rol(v: u32, shift: u32) -> u32 {
+fn rol(v: u32, shift: u32) -> u32
+    requires 0 < shift < 32
+    ensures result == rotl(v, shift)
+{
     (v <<% shift) | (v >> (32 - shift))
 }
 
-fn quarter(s: &mut [u32; 16], ai: usize, bi: usize, ci: usize, di: usize) {
-    let mut a = s[ai];
-    let mut b = s[bi];
-    let mut c = s[ci];
-    let mut d = s[di];
-    a = a +% b;
-    d = rol(d ^ a, 16);
-    c = c +% d;
-    b = rol(b ^ c, 12);
-    a = a +% b;
-    d = rol(d ^ a, 8);
-    c = c +% d;
-    b = rol(b ^ c, 7);
-    s[ai] = a;
-    s[bi] = b;
-    s[ci] = c;
-    s[di] = d;
-}
-
-fn keyed_state(key: &[u8; 32]) -> [u32; 16] {
+fn keyed_state(key: &[u8; 32]) -> [u32; 16]
+    ensures result == keyed(key, 8)
+{
     let mut initial = [0u32; 16];
     initial[0] = 0x61707865;
     initial[1] = 0x3320646e;
@@ -36,6 +25,8 @@ fn keyed_state(key: &[u8; 32]) -> [u32; 16] {
     initial[3] = 0x6b206574;
     let mut i: usize = 0;
     while i < 8
+        invariant i <= 8
+        invariant initial == keyed(key, i as int)
         decreases 8 - i
     {
         initial[i + 4] = word(&key, i * 4);
@@ -44,26 +35,46 @@ fn keyed_state(key: &[u8; 32]) -> [u32; 16] {
     initial
 }
 
-fn permute(initial: [u32; 16]) -> [u32; 16] {
+fn permute(initial: [u32; 16]) -> [u32; 16]
+    ensures result == rounds(initial, 80)
+{
     let mut s = initial;
-    let mut rounds: usize = 10;
-    while rounds > 0
-        decreases rounds
+    let mut i: usize = 0;
+    while i < 80
+        invariant i <= 80
+        invariant s == rounds(initial, i as int)
+        decreases 80 - i
     {
-        quarter(&mut s, 0, 4, 8, 12);
-        quarter(&mut s, 1, 5, 9, 13);
-        quarter(&mut s, 2, 6, 10, 14);
-        quarter(&mut s, 3, 7, 11, 15);
-        quarter(&mut s, 0, 5, 10, 15);
-        quarter(&mut s, 1, 6, 11, 12);
-        quarter(&mut s, 2, 7, 8, 13);
-        quarter(&mut s, 3, 4, 9, 14);
-        rounds -= 1;
+        let step = (i / 4) % 2;
+        let ai = i % 4;
+        let bi = 4 + (ai + step) % 4;
+        let ci = 8 + (ai + 2 * step) % 4;
+        let di = 12 + (ai + 3 * step) % 4;
+        let mut a = s[ai];
+        let mut b = s[bi];
+        let mut c = s[ci];
+        let mut d = s[di];
+        a = a +% b;
+        d = rol(d ^ a, 16);
+        c = c +% d;
+        b = rol(b ^ c, 12);
+        a = a +% b;
+        d = rol(d ^ a, 8);
+        c = c +% d;
+        b = rol(b ^ c, 7);
+        s[ai] = a;
+        s[bi] = b;
+        s[ci] = c;
+        s[di] = d;
+        i += 1;
     }
     s
 }
 
-fn store_word(out: &mut [u8], at: usize, value: u32) {
+fn store_word(out: &mut [u8], at: usize, value: u32)
+    requires at + 4 <= out.len()
+    ensures out == stored(old(out), at as int, value)
+{
     out[at] = (value & 255) as u8;
     out[at + 1] = ((value >> 8) & 255) as u8;
     out[at + 2] = ((value >> 16) & 255) as u8;
@@ -74,6 +85,8 @@ pub fn hchacha(key: &[u8; 32], input: &[u8; 16]) -> [u8; 32] {
     let mut initial = keyed_state(&key);
     let mut i: usize = 0;
     while i < 4
+        invariant i <= 4
+        invariant initial == extended(key, input, i as int)
         decreases 4 - i
     {
         initial[12 + i] = word(&input, 4 * i);
@@ -82,11 +95,12 @@ pub fn hchacha(key: &[u8; 32], input: &[u8; 16]) -> [u8; 32] {
     let s = permute(initial);
     let mut subkey = [0u8; 32];
     i = 0;
-    while i < 4
-        decreases 4 - i
+    while i < 8
+        invariant i <= 8
+        invariant subkey == subkey_bytes(s, i as int)
+        decreases 8 - i
     {
-        store_word(&mut subkey, 4 * i, s[i]);
-        store_word(&mut subkey, 16 + 4 * i, s[12 + i]);
+        store_word(&mut subkey, 4 * i, s[i + 8 * (i / 4)]);
         i += 1;
     }
     subkey
@@ -102,6 +116,8 @@ pub fn block(key: &[u8; 32], nonce: &[u8; 12], counter: u32) -> [u8; 64] {
     let mut out = [0u8; 64];
     let mut i: usize = 0;
     while i < 16
+        invariant i <= 16
+        invariant out == block_bytes(s, initial, i as int)
         decreases 16 - i
     {
         let value = s[i] +% initial[i];
@@ -126,12 +142,14 @@ pub fn xor_prefix(
     }
     let mut offset: usize = 0;
     while offset < used
+        invariant forall |k in used..out.len()| out[k] == old(out)[k]
         decreases used - offset
     {
         let bytes = block(&key, &nonce, counter + (offset / 64) as u32);
         let count = if used - offset < 64 { used - offset } else { 64usize };
         let mut j: usize = 0;
         while j < count
+            invariant forall |k in used..out.len()| out[k] == old(out)[k]
             decreases count - j
         {
             out[offset + j] = input[offset + j] ^ bytes[j];
